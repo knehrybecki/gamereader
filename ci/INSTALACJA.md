@@ -1,12 +1,9 @@
 # LiveDub — polski lektor na żywo
 
-Pobierz plik z sekcji **Assets** najnowszego wydania:
+Pobierz `LiveDub-mac-arm64.zip` z sekcji **Assets** najnowszego wydania.
+LiveDub obsługuje Maki z Apple Silicon (M1 lub nowszym) i macOS 14.2 lub nowszym.
 
-- **Mac** (Apple Silicon M1 lub nowszy, macOS 14.2+): `LiveDub-mac-arm64.zip`
-- **Windows** (10/11, 64-bit): `LiveDub-Setup-win-x64.exe`
-
-LiveDub nie jest podpisany płatnym certyfikatem Apple ani Microsoftu, więc przy pierwszym
-uruchomieniu system ostrzeże, że nie zna wydawcy. To jednorazowe.
+Przy pierwszym uruchomieniu macOS może wyświetlić ostrzeżenie o wydawcy.
 
 ## Mac
 
@@ -25,11 +22,6 @@ uruchomieniu system ostrzeże, że nie zna wydawcy. To jednorazowe.
 4. Zezwól na **Nagrywanie ekranu i dźwięku** (i ewentualnie mikrofon), gdy macOS zapyta,
    potem uruchom LiveDub ponownie.
 
-## Windows
-
-1. Uruchom `LiveDub-Setup-win-x64.exe`.
-2. Jeśli pojawi się „System Windows ochronił ten komputer”, kliknij **Więcej informacji → Uruchom mimo to**.
-
 ## Pierwsze uruchomienie
 
 LiveDub sam pobiera swój silnik i modele (rozpoznawanie mowy, tłumacz, lektor) — kilka GB,
@@ -39,9 +31,8 @@ instalują się same.
 ## Paczka lektora GTA VI
 
 1. Pobierz ZIP do **Grand Theft Auto VI** z [biblioteki GameReadera](https://gamereader.pl/biblioteka).
-2. Zmień nazwę pobranego pliku na `gta-vi-voicepack.zip` i przenieś go bez rozpakowywania do folderu:
-   - **Mac:** `~/Library/Application Support/GameReader/`
-   - **Windows:** `%APPDATA%\LiveDub\`
+2. Zmień nazwę pobranego pliku na `gta-vi-voicepack.zip` i przenieś go bez rozpakowywania do folderu
+   `~/Library/Application Support/GameReader/`.
 3. Uruchom ponownie LiveDub. Wybierz **GTA VI** oraz źródło **PS5** i włącz napisy w grze.
 
 LiveDub odtwarza polskie nagranie z paczki, gdy rozpozna odpowiadający mu napis.
