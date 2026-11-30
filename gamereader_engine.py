@@ -16,12 +16,15 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from collections import Counter, OrderedDict, deque
 from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
+
+from gamereader_voice_pack import GameReaderVoicePack
 
 try:
     from lektor_brain import HEAVY_IMPORT_LOCK, LektorBrain, LlmTranslator, brain_supported, cap_mlx_cache, llm_translate_wanted
@@ -1471,9 +1474,8 @@ GAME_PROFILES = {
     "gta6": {
         **_GAME_BASE,
         "label": "GTA VI",
-        "hint": "Na razie wycinki z Netflixa w Chrome (do testów); po premierze PS Remote Play.",
-        # w trybie źródła „Auto” najpierw szukaj Netflixa w Chrome
-        "prefer": "chrome",
+        "hint": "PS Remote Play — włącz w grze napisy. Gdy jest paczka GTA VI, lektor użyje jej nagrań.",
+        "prefer": "ps",
         # żółte napisy (np. imię/kwestia postaci) czytamy też na jasnej scenie
         "yellow_subs": True,
     },
@@ -6165,6 +6167,8 @@ class Engine:
             source = "chrome"  # osobne źródło YouTube zostało usunięte — Chrome czyta każdą stronę
         self.source = source if source in SOURCES else "auto"
         self.source_info = None
+        self._game_reader_pack = None
+        self._game_reader_pack_checked = False
         self._last_ocr_logged = ""
         self._controls_logged = 0.0
         # ściszanie gry, gdy mówi lektor (jak prawdziwy lektor w filmie)
@@ -6822,6 +6826,7 @@ class Engine:
         else:
             self.emit({"event": "status", "text": f"Napisy z {self._source_label()}, dźwięk EN→PL w tle."})
             target = self._hybrid_loop
+        self._pack_for_gta6()
         threading.Thread(target=target, daemon=True).start()
 
     def stop(self, user=False):
@@ -7310,19 +7315,25 @@ class Engine:
                 continue
             if len(parts) == 1:
                 src = parts[0]
+            pack_files = None
             try:
                 # od tej chwili kwestia jest „bieżąca” — wariant OCR tego samego napisu, który przyjdzie
                 # w trakcie syntezy albo czekania na głos postaci, nie trafi drugi raz do kolejki
                 self._speaking_parts = list(parts)
                 # przygotowana w tle, gdy lektor kończył poprzednią kwestię — start bez czekania
                 t0 = time.monotonic()
-                # ta kwestia właśnie syntezuje się na zapas — poczekaj, zamiast robić ją drugi raz
-                if len(parts) == 1:
-                    self._await_spec(src)
-                # sklejone kwestie: tylko zapas z kolejki dla całości; nagrania części bierze _ready_parts
-                ready = self._pop_ready(src, variants=len(parts) == 1)
-                # kto mówi: jeśli rozpoznana postać ma gotowy głos, czytamy nim — zapas z syntezy zwykłym głosem odpada
-                voice, skip = self._pick_voice(parts, src, translate)
+                official = self._stage_game_reader_recordings(src, parts)
+                merged, ready, voice, skip = None, None, None, False
+                if official:
+                    pack_files, recorded_parts, recordings = official
+                    merged = self._ready_parts(recorded_parts, translate, recordings=recordings)
+                else:
+                    # ta kwestia właśnie syntezuje się na zapas — poczekaj, zamiast robić ją drugi raz
+                    if len(parts) == 1:
+                        self._await_spec(src)
+                    ready = self._pop_ready(src, variants=len(parts) == 1)
+                    # po rozpoznaniu postaci lektor może użyć jej głosu zamiast syntezy z zapasu
+                    voice, skip = self._pick_voice(parts, src, translate)
                 if voice:
                     ready = None
                 # tryb ścisły (domyślny, cfg „cloneOnly”): bez próbki głosu tej postaci lektor milczy — zwykły głos
@@ -7338,13 +7349,19 @@ class Engine:
                         self._seen_at.pop(part, None)
                     continue
                 premade, styles = None, None  # sklejone kwestie: gotowe nagrania i (przejęcie, tempo) fragmentów
-                merged = self._ready_parts(parts, translate) if not ready and not voice and len(parts) > 1 else None
+                if not merged and not ready and not voice and len(parts) > 1:
+                    merged = self._ready_parts(parts, translate)
                 if ready:
                     text, segments, arousal, boost, path = ready
                 elif merged:
                     text, segments, styles, premade = merged
                     arousal, boost = styles[0][0], max(b for _a, b in styles)
                     path, ready = premade[0], merged
+                    if path is None:
+                        path = self.lektor.prepare(
+                            segments[0][0], volume=self.lektor_volume / 100.0, mood=segments[0][1],
+                            arousal=styles[0][0], boost=styles[0][1], hurry=self._queue_waiting(src),
+                        )
                 else:
                     text, segments, arousal, boost = self._plan_line(src, translate, parts)
                     if not segments:
@@ -7357,7 +7374,7 @@ class Engine:
                 # nowy napis: model liczył w czasie syntezy — ostatnie słowo przed odtworzeniem
                 # przy polskich napisach niepolski skrawek (nazwa ulicy z HUD) czeka na model dłużej
                 odd = self._pl_subs_active and not looks_polish(parts[0])
-                if len(parts) == 1 and self._brain_junk(parts[0], wait=BRAIN_ODD_WAIT if odd else 0.15):
+                if not official and len(parts) == 1 and self._brain_junk(parts[0], wait=BRAIN_ODD_WAIT if odd else 0.15):
                     self._mark_spoken(parts[0])
                     continue
                 if self._grown_version(src):
@@ -7435,24 +7452,80 @@ class Engine:
                 self.speaking_full = ""
                 self._tts_interrupt.clear()
                 self._duck_release()
+                if pack_files is not None:
+                    pack_files.cleanup()
 
-    def _ready_parts(self, parts, translate):
+    def _pack_for_gta6(self):
+        if (getattr(self, "game", None) != "gta6" or not getattr(self, "source_info", None)
+                or self._source_kind() != "ps" or self.mode == "audio"):
+            return None
+        if not self._game_reader_pack_checked:
+            self._game_reader_pack_checked = True
+            path = CONFIG_PATH.with_name("gta-vi-voicepack.zip")
+            if path.is_file():
+                try:
+                    self._game_reader_pack = GameReaderVoicePack(path)
+                except (ValueError, OSError, KeyError, TypeError, zipfile.BadZipFile) as exc:
+                    self.emit({"event": "status", "text": f"Paczka GTA VI: {exc}. Używam syntezy."})
+                else:
+                    self.emit({"event": "status", "text": (
+                        f"GTA VI — paczka GameReadera {self._game_reader_pack.version} · PS Remote Play."
+                    )})
+        return self._game_reader_pack
+
+    def _stage_game_reader_recordings(self, src, parts):
+        pack = self._pack_for_gta6()
+        if pack is None or not self.lektor.ffmpeg:
+            return None
+        whole = pack.match(src, fuzzy=len(parts) == 1)
+        chosen = {src: whole} if whole else {part: found for part in parts if (found := pack.match(part))}
+        if not chosen:
+            return None
+        temp = tempfile.TemporaryDirectory(prefix="livedub-gta6-")
+        recordings = {}
+        for index, (part, (text, clip)) in enumerate(chosen.items()):
+            path = Path(temp.name) / f"{index}.wav"
+            try:
+                ok = pack.render(clip, path, ffmpeg=self.lektor.ffmpeg,
+                                 volume=self.lektor_volume / 100.0, process_options=NO_WINDOW)
+            except (OSError, subprocess.TimeoutExpired, zipfile.BadZipFile):
+                ok = False
+            if ok:
+                recordings[part] = (text, path)
+        if not recordings:
+            temp.cleanup()
+            return None
+        self._timing(f"GameReader GTA VI: {len(recordings)} nagranie/nagrania z paczki")
+        return temp, [src] if whole else parts, recordings
+
+    def _ready_parts(self, parts, translate, recordings=None):
         """Sklejone kwestie, gdy pierwsza ma gotowe nagranie z zapasu: każda część gra swoim nagraniem, brakujące
         syntezują się, gdy lektor już mówi. 27.11 18:54 „Pewnie.” i „Świetnie. Tu jest lepsze światło, chodź…”
         miały gotowy zapas, a sklejone czekały na syntezę całości od nowa (2,6 s) — lektor ruszył 4,9 s po napisie.
         Zwraca (tekst, fragmenty, [(przejęcie, tempo)] fragmentów, [nagranie albo None] fragmentów) albo None."""
-        self._await_spec(parts[0])
-        first = self._pop_ready(parts[0])
-        if first is None:
-            return None
+        first = None
+        if not recordings:
+            self._await_spec(parts[0])
+            first = self._pop_ready(parts[0])
+            if first is None:
+                return None
         texts, segments, styles, paths = [], [], [], []
         for idx, part in enumerate(parts):
-            item = first if idx == 0 else self._pop_ready(part)
+            recording = recordings.get(part) if recordings else None
+            if recording:
+                text, path = recording
+                texts.append(text)
+                segments.append((text, "calm"))
+                styles.append((0.0, 1.0))
+                paths.append(path)
+                continue
+            item = first if idx == 0 and first is not None else self._pop_ready(part)
             if item is not None:
                 text, segs, arousal, boost, path = item
                 made = [path] + [None] * (len(segs) - 1)
             else:
-                text, segs, arousal, boost = self._plan_line(part, translate, [part])
+                part_translate = should_translate(part) if recordings else translate
+                text, segs, arousal, boost = self._plan_line(part, part_translate, [part])
                 made = [None] * len(segs)
             if not segs:
                 continue
@@ -7469,6 +7542,8 @@ class Engine:
             if self._recently_spoken(part) or any(same_utterance(part, prev) for prev in kept):
                 continue
             if not self._brain_junk(part):
+                kept.append(part)
+            elif (pack := self._pack_for_gta6()) is not None and pack.match(part):
                 kept.append(part)
         return kept
 
@@ -7704,8 +7779,10 @@ class Engine:
 
     def _speculate(self, src, translate):
         """Zacznij tłumaczyć i syntezować napis od pierwszego odczytu (najnowszy wygrywa)."""
-        self._spec_item = (src, translate)
-        self._spec_event.set()
+        pack = self._pack_for_gta6()
+        if pack is None or not pack.match(src):
+            self._spec_item = (src, translate)
+            self._spec_event.set()
 
     def _await_spec(self, src):
         """Ta kwestia (albo wariant jej odczytu) właśnie syntezuje się na zapas — poczekaj, nie rób drugi raz.
