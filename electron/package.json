@@ -34,6 +34,10 @@
         "to": "engine/gamereader_worker.py"
       },
       {
+        "from": "../gamereader_voice_pack.py",
+        "to": "engine/gamereader_voice_pack.py"
+      },
+      {
         "from": "../lektor_brain.py",
         "to": "engine/lektor_brain.py"
       },

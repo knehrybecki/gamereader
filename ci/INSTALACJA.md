@@ -35,3 +35,14 @@ uruchomieniu system ostrzeże, że nie zna wydawcy. To jednorazowe.
 LiveDub sam pobiera swój silnik i modele (rozpoznawanie mowy, tłumacz, lektor) — kilka GB,
 kilka–kilkanaście minut, potrzebny internet. Kolejne starty są szybkie, a nowe wersje
 instalują się same.
+
+## Paczka lektora GTA VI
+
+1. Pobierz ZIP do **Grand Theft Auto VI** z [biblioteki GameReadera](https://gamereader.pl/biblioteka).
+2. Zmień nazwę pobranego pliku na `gta-vi-voicepack.zip` i przenieś go bez rozpakowywania do folderu:
+   - **Mac:** `~/Library/Application Support/GameReader/`
+   - **Windows:** `%APPDATA%\LiveDub\`
+3. Uruchom ponownie LiveDub. Wybierz **GTA VI** oraz źródło **PS5** i włącz napisy w grze.
+
+LiveDub odtwarza polskie nagranie z paczki, gdy rozpozna odpowiadający mu napis.
+Pozostałe napisy czyta syntezatorem.
