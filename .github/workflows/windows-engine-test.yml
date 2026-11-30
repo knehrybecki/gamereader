@@ -18,7 +18,8 @@ on:
       - "gamereader_win.py"
       - "requirements-win.txt"
       - "electron/setup.js"
-      - "ci/**"
+      - "ci/win_setup.js"
+      - "ci/win_smoke.py"
       - ".github/workflows/windows-engine-test.yml"
   workflow_dispatch:
 
