@@ -157,7 +157,14 @@ final class Ducker {
         let processes = duckProcessObjects(target: target)
         guard !processes.isEmpty else { throw DuckerError.noProcess(target) }
 
-        let description = CATapDescription(stereoMixdownOfProcesses: processes)
+        let output = readID(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
+        guard let outputUID = readString(output, kAudioDevicePropertyDeviceUID) else {
+            throw DuckerError.status("Brak wyjścia audio", -1)
+        }
+        // tylko dźwięk gry idący na wyjście, na które sami go odtwarzamy. Remote Play gra też na DualSense
+        // (USB: głośnik pada, haptyka jako kanały audio) — tap ze wszystkich urządzeń puszczał to z głośników
+        // Maca (stłumiony głos przy grze wyciszonej w Remote Play), a pad tracił haptykę
+        let description = CATapDescription(processes: processes, deviceUID: outputUID, stream: 0)
         description.uuid = UUID()
         description.name = "LiveDub"
         description.isPrivate = true
@@ -165,10 +172,6 @@ final class Ducker {
         var status = AudioHardwareCreateProcessTap(description, &tapID)
         guard status == noErr else { throw DuckerError.status("Nie mogę przejąć dźwięku gry — brak zgody na nagrywanie dźwięku?", status) }
 
-        let output = readID(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
-        guard let outputUID = readString(output, kAudioDevicePropertyDeviceUID) else {
-            throw DuckerError.status("Brak wyjścia audio", -1)
-        }
         let settings: [String: Any] = [
             kAudioAggregateDeviceNameKey: "LiveDub",
             kAudioAggregateDeviceUIDKey: "pl.livedub.duck.\(UUID().uuidString)",

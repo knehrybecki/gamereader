@@ -55,5 +55,16 @@ class DuckingTest(unittest.TestCase):
         self.assertGreaterEqual(ge.DUCK_HOLD_SEC, 1.5)
 
 
+class DuckerTapTest(unittest.TestCase):
+    """5.12: Remote Play gra też na DualSense (USB: głośnik pada i haptyka to kanały audio). Tap ze wszystkich
+    urządzeń (stereoMixdownOfProcesses) puszczał to z głośników Maca — stłumiony głos przy wyciszonej grze,
+    a pad tracił haptykę. Przejmujemy tylko strumień na wyjście, na którym sami odtwarzamy grę."""
+
+    def test_tap_only_the_output_we_play_to(self):
+        src = (Path(__file__).resolve().parents[1] / "macos/Ducker.swift").read_text(encoding="utf-8")
+        self.assertNotIn("stereoMixdownOfProcesses", src)
+        self.assertIn("CATapDescription(processes: processes, deviceUID: outputUID, stream: 0)", src)
+
+
 if __name__ == "__main__":
     unittest.main()
